@@ -13,18 +13,18 @@ def L2_loss(u, v):
 
 
 def train(baseline=False, hidden_dim=200, nonlinearity="tanh",
-          learn_rate=1e-3, total_steps=2000, seed=0):
+          learn_rate=1e-3, total_steps=2000, seed=0, gamma=0, friction=False):
     torch.manual_seed(seed)
 
     input_dim = 2                                   # [q, p]
     output_dim = input_dim if baseline else 1       # Baseline: dq/dt, dp/dt  |  HNN: Energie H
 
     nn_model = MLP(input_dim, hidden_dim, output_dim, nonlinearity)
-    model = HNN(input_dim, differentiable_model=nn_model, baseline=baseline)
+    model = HNN(input_dim, differentiable_model=nn_model, baseline=baseline, friction=friction)
     optim = torch.optim.Adam(model.parameters(), learn_rate, weight_decay=1e-4)
 
     # Daten
-    data = get_dataset(seed=seed)
+    data = get_dataset(seed=seed, gamma=gamma, samples=10)
     x = torch.tensor(data['x'], requires_grad=True, dtype=torch.float32)
     test_x = torch.tensor(data['test_x'], requires_grad=True, dtype=torch.float32)
     dxdt = torch.tensor(data['dx'], dtype=torch.float32)
@@ -51,10 +51,17 @@ def train(baseline=False, hidden_dim=200, nonlinearity="tanh",
 
 
 if __name__ == "__main__":
-    for baseline in [False, True]:
-        name = "baseline" if baseline else "hnn"
+    GAMMA=0.1
+    suffix = "_friction" if GAMMA > 0 else ""
+
+    for name, baseline, friction in [("hnn", False, False),
+                                        ("dhnn", False, True),
+                                        ("baseline", True, False)]:
+        name = name + suffix      
         print(f"\n=== Training {name} ===")
-        model, stats = train(baseline=baseline)
+        model, stats = train(baseline=baseline, gamma=GAMMA, friction=friction)
         torch.save(model.state_dict(), f"{name}.pt")
         torch.save(stats, f"{name}_stats.pt")
         print(f"gespeichert: {name}.pt")
+        if friction:
+            print(f"gelerntes gamma: {model.gamma.item():.4f}  (echt: {GAMMA})")

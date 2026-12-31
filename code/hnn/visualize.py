@@ -11,20 +11,13 @@ from data import dynamics_fn, hamiltonian_fn
 
 # ---------------- Einstellungen ----------------
 Y0 = np.array([1.0, 1.0])     # Startzustand [q, p], liegt im Bereich der Trainingsdaten
-T_END = 50                    # Trainingstrajektorien waren nur 3 s lang, hier also stark extrapoliert
+T_END = 20                    # Trainingstrajektorien waren nur 3 s lang, hier also stark extrapoliert
 N_POINTS = 2000
 HIDDEN_DIM = 200
+GAMMA = 0.1
+SUFFIX = "_friction" if GAMMA > 0 else ""
 # -----------------------------------------------
 
-
-def load_model(baseline):
-    output_dim = 2 if baseline else 1
-    nn_model = MLP(2, HIDDEN_DIM, output_dim, "tanh")
-    model = HNN(2, differentiable_model=nn_model, baseline=baseline)
-    name = "baseline" if baseline else "hnn"
-    model.load_state_dict(torch.load(f"{name}.pt"))
-    model.eval()
-    return model
 
 
 def model_dynamics(model):
@@ -47,28 +40,39 @@ def true_energy(traj):
     return np.array([hamiltonian_fn(traj[:, i]).item() for i in range(traj.shape[1])])
 
 
-# Modelle laden
-hnn = load_model(baseline=False)
-base = load_model(baseline=True)
+def load_model(name, baseline=False, friction=False):
+    output_dim = 2 if baseline else 1
+    nn_model = MLP(2, HIDDEN_DIM, output_dim, "tanh")
+    model = HNN(2, differentiable_model=nn_model, baseline=baseline, friction=friction)
+    model.load_state_dict(torch.load(f"{name}{SUFFIX}.pt"))
+    model.eval()
+    return model
+
+hnn = load_model("hnn")
+dhnn = load_model("dhnn", friction=True)
+base = load_model("baseline", baseline=True)
 
 # Trajektorien berechnen (gleicher Integrator fuer alle drei, damit der Vergleich fair ist)
-t, traj_true = integrate(dynamics_fn)
+t, traj_true = integrate(lambda t, y: dynamics_fn(t, y, GAMMA))
 _, traj_base = integrate(model_dynamics(base))
 _, traj_hnn = integrate(model_dynamics(hnn))
+_, traj_dhnn = integrate(model_dynamics(dhnn))
 
+E_dhnn = true_energy(traj_dhnn)
 E_true = true_energy(traj_true)
 E_base = true_energy(traj_base)
 E_hnn = true_energy(traj_hnn)
 
 print(f"Energie am Start:          {E_true[0]:.4f}")
 print(f"Energie am Ende (echt):    {E_true[-1]:.4f}")
-print(f"Energie am Ende (Baseline):{E_base[-1]:.4f}  (Drift {E_base[-1] - E_true[0]:+.4f})")
-print(f"Energie am Ende (HNN):     {E_hnn[-1]:.4f}  (Drift {E_hnn[-1] - E_true[0]:+.4f})")
-
+print(f"Energie am Ende (Baseline):{E_base[-1]:.4f}  (Abweichung {E_base[-1] - E_true[-1]:+.4f})")
+print(f"Energie am Ende (HNN):     {E_hnn[-1]:.4f}  (Abweichung {E_hnn[-1] - E_true[-1]:+.4f})")
+print(f"Energie am Ende (HNN+Reibung):{E_dhnn[-1]:.4f}  (Abweichung {E_dhnn[-1] - E_true[-1]:+.4f})")
+print(f"gelerntes gamma: {dhnn.gamma.item():.4f}  (echt: {GAMMA})")
 # ---------------- Plot ----------------
-colors = {"Echt": "black", "Baseline (MLP)": "tab:red", "HNN": "tab:blue"}
-trajs = {"Echt": traj_true, "Baseline (MLP)": traj_base, "HNN": traj_hnn}
-energies = {"Echt": E_true, "Baseline (MLP)": E_base, "HNN": E_hnn}
+colors = {"Echt": "black", "Baseline (MLP)": "tab:red", "HNN": "tab:blue", "HNN + Reibung": "tab:green"}
+trajs = {"Echt": traj_true, "Baseline (MLP)": traj_base, "HNN": traj_hnn, "HNN + Reibung": traj_dhnn}
+energies = {"Echt": E_true, "Baseline (MLP)": E_base, "HNN": E_hnn, "HNN + Reibung": E_dhnn}
 
 fig, axes = plt.subplots(2, 2, figsize=(12, 9))
 
@@ -107,8 +111,9 @@ ax.legend()
 
 # 4) Lernkurven
 ax = axes[1, 1]
-for name, fname, c in [("Baseline (MLP)", "baseline_stats.pt", "tab:red"),
-                       ("HNN", "hnn_stats.pt", "tab:blue")]:
+for name, fname, c in [("Baseline (MLP)", f"baseline{SUFFIX}_stats.pt", "tab:red"),
+                       ("HNN", f"hnn{SUFFIX}_stats.pt", "tab:blue"), 
+                        ("HNN + Reibung", f"dhnn{SUFFIX}_stats.pt", "tab:green")]:
     stats = torch.load(fname)
     ax.plot(stats["train_loss"], color=c, label=f"{name} train")
     ax.plot(stats["test_loss"], color=c, ls="--", label=f"{name} test")
@@ -119,6 +124,6 @@ ax.set_title("Lernkurven")
 ax.legend(fontsize=8)
 
 plt.tight_layout()
-plt.savefig("visualization.png", dpi=200)
-print("gespeichert: visualization.png")
+plt.savefig(f"visualization{SUFFIX}.png", dpi=200)
+print(f"gespeichert: visualization{SUFFIX}.png")
 plt.show()
